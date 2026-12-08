@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mini Store</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#f5f6f8;color:#222}
+nav{background:#1f2937;color:#fff;padding:12px 20px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+nav b{margin-right:auto;font-size:18px} nav a{color:#fff;cursor:pointer}
+main{max-width:960px;margin:20px auto;padding:0 16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+.card{background:#fff;border-radius:8px;padding:14px;box-shadow:0 1px 3px #0002}
+button{background:#2563eb;color:#fff;border:0;padding:7px 12px;border-radius:5px;cursor:pointer}
+button.red{background:#dc2626} input,select{padding:7px;margin:3px 0;width:100%;box-sizing:border-box}
+table{width:100%;border-collapse:collapse;background:#fff} td,th{padding:8px;border-bottom:1px solid #eee;text-align:left}
+.msg{color:#dc2626}
+</style></head><body>
+<nav><b>🛒 Mini Store</b>
+<a onclick="show('products')">Products</a><a onclick="show('cart')">Cart (<span id="cc">0</span>)</a>
+<a onclick="show('orders')" id="nOrders">Orders</a><a onclick="show('admin')" id="nAdmin" style="display:none">Admin</a>
+<a onclick="show('login')" id="nLogin">Login</a><a onclick="logout()" id="nLogout" style="display:none">Logout</a></nav>
+<main id="app"></main>
+<script>
+let user = JSON.parse(localStorage.user || 'null'), tk = localStorage.tk || '', cart = JSON.parse(localStorage.cart || '[]'), products = [];
+const $ = s => document.querySelector(s);
+const api = async (url, method = 'GET', body) => {
+  const r = await fetch('/api' + url, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tk }, body: body && JSON.stringify(body) });
+  const d = await r.json(); if (!r.ok) throw new Error(d.error); return d;
+};
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function refreshNav() {
+  $('#cc').textContent = cart.reduce((a, c) => a + c.quantity, 0);
+  $('#nLogin').style.display = user ? 'none' : ''; $('#nLogout').style.display = user ? '' : 'none';
+  $('#nAdmin').style.display = user?.role === 'admin' ? '' : 'none';
+}
+function logout() { user = null; tk = ''; localStorage.removeItem('user'); localStorage.removeItem('tk'); refreshNav(); show('products'); }
+const saveCart = () => { localStorage.cart = JSON.stringify(cart); refreshNav(); };
+
+async function show(v) { refreshNav(); await views[v](); }
+const views = {
+  async products() {
+    products = await api('/products');
+    $('#app').innerHTML = '<h2>Products</h2><div class="grid">' + products.map(p => `<div class="card"><h3>${esc(p.name)}</h3><p>${esc(p.description)}</p>
+      <b>₹${p.price}</b> <small>(${p.stock} left)</small><br><br><button ${p.stock < 1 ? 'disabled' : ''} onclick="addCart(${p.id})">Add to cart</button></div>`).join('') + '</div>';
+  },
+  async cart() {
+    if (!products.length) products = await api('/products');
+    let total = 0;
+    const rows = cart.map((c, i) => { const p = products.find(x => x.id === c.product_id); if (!p) return ''; total += p.price * c.quantity;
+      return `<tr><td>${esc(p.name)}</td><td>₹${p.price}</td><td>${c.quantity}</td><td><button class="red" onclick="cart.splice(${i},1);saveCart();show('cart')">Remove</button></td></tr>`; }).join('');
+    $('#app').innerHTML = `<h2>Cart</h2><table><tr><th>Item</th><th>Price</th><th>Qty</th><th></th></tr>${rows}</table>
+      <h3>Total: ₹${total.toFixed(2)}</h3><button onclick="checkout()" ${cart.length ? '' : 'disabled'}>Checkout</button> <span class="msg" id="m"></span>`;
+  },
+  async login() {
+    $('#app').innerHTML = `<div class="card" style="max-width:340px"><h2>Login / Register</h2>
+      <input id="n" placeholder="Name (register only)"><input id="e" placeholder="Email"><input id="p" type="password" placeholder="Password">
+      <button onclick="doAuth('login')">Login</button> <button onclick="doAuth('register')">Register</button><p class="msg" id="m"></p></div>`;
+  },
+  async orders() {
+    if (!user) return show('login');
+    const o = await api('/orders');
+    $('#app').innerHTML = '<h2>' + (user.role === 'admin' ? 'All Orders' : 'My Orders') + '</h2>' + (o.length ? '<table><tr><th>#</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th></tr>' + o.map(x =>
+      `<tr><td>${x.id}</td><td>${esc(x.customer)}</td><td>${x.items.map(i => esc(i.name) + ' × ' + i.quantity).join('<br>')}</td><td>₹${x.total}</td><td>${
+      user.role === 'admin' ? `<select onchange="setStatus(${x.id},this.value)">${['Placed', 'Shipped', 'Delivered', 'Cancelled'].map(s => `<option ${s === x.status ? 'selected' : ''}>${s}</option>`).join('')}</select>` : x.status}</td></tr>`).join('') + '</table>' : '<p>No orders yet.</p>');
+  },
+  async admin() {
+    if (user?.role !== 'admin') return show('products');
+    products = await api('/products');
+    $('#app').innerHTML = `<h2>Manage Products</h2><div class="card" style="max-width:340px"><input id="an" placeholder="Name"><input id="ad" placeholder="Description">
+      <input id="ap" type="number" placeholder="Price"><input id="as" type="number" placeholder="Stock"><button onclick="addProduct()">Add product</button><p class="msg" id="m"></p></div><br>
+      <table><tr><th>Name</th><th>Price</th><th>Stock</th><th></th></tr>${products.map(p => `<tr><td>${esc(p.name)}</td><td>₹${p.price}</td>
+      <td><input type="number" value="${p.stock}" style="width:80px" onchange="updStock(${p.id},this.value)"></td><td><button class="red" onclick="delProduct(${p.id})">Delete</button></td></tr>`).join('')}</table>`;
+  }
+};
+function addCart(id) { const c = cart.find(x => x.product_id === id); c ? c.quantity++ : cart.push({ product_id: id, quantity: 1 }); saveCart(); }
+async function doAuth(kind) {
+  try {
+    const d = await api('/auth/' + kind, 'POST', { name: $('#n').value, email: $('#e').value, password: $('#p').value });
+    user = d.user; tk = d.token; localStorage.user = JSON.stringify(user); localStorage.tk = tk; show('products');
+  } catch (e) { $('#m').textContent = e.message; }
+}
+async function checkout() {
+  if (!user) return show('login');
+  try { await api('/orders', 'POST', { items: cart }); cart = []; saveCart(); show('orders'); } catch (e) { $('#m').textContent = e.message; }
+}
+const setStatus = (id, status) => api('/orders/' + id + '/status', 'PUT', { status });
+async function addProduct() {
+  try { await api('/products', 'POST', { name: $('#an').value, description: $('#ad').value, price: $('#ap').value, stock: $('#as').value }); show('admin'); }
+  catch (e) { $('#m').textContent = e.message; }
+}
+async function updStock(id, stock) { const p = products.find(x => x.id === id); await api('/products/' + id, 'PUT', { ...p, stock }); }
+async function delProduct(id) { try { await api('/products/' + id, 'DELETE'); show('admin'); } catch (e) { alert(e.message); } }
+show('products');
+</script></body></html>
